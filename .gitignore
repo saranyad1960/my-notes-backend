@@ -1,0 +1,38 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Databases and backups
+db.sqlite3
+*.sqlite3
+*.backup
+*.dump
+*.bak
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.venv/
+
+# Logs
+*.log
+
+# Django collected/generated files
+staticfiles/
+media/
+
+# Testing and coverage
+.coverage
+htmlcov/
+.pytest_cache/
+
+# Editor settings
+.vscode/
+.idea/
+
+# OS generated files
+.DS_Store
+Thumbs.db

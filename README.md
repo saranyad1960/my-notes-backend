@@ -1,0 +1,106 @@
+# my-notes-backend
+
+Django REST API for notes, with phone-OTP sign-in and JWT tokens.
+
+## Run it
+
+Requires Python 3.12 or newer.
+
+    pip install -r requirements.txt
+    copy .env.example .env        # then set a long random SECRET_KEY
+    python manage.py migrate
+    python manage.py createsuperuser
+    python manage.py runserver
+
+In development set `DEBUG=True`; the OTP is then printed in the console and returned
+as `dev_otp`. Never do that on a real server.
+
+## Test
+
+    python manage.py test
+
+## Layout
+
+| Folder | Holds |
+|---|---|
+| `config/` | settings and the top-level URLs |
+| `accounts/` | user model, signup, OTP, login, profile |
+| `notes/` | notes CRUD, tags, stats |
+
+## Endpoints
+
+| Path | Methods |
+|---|---|
+| `/api/auth/signup/`, `login/`, `verify-otp/`, `resend-otp/` | POST |
+| `/api/auth/token/refresh/`, `logout/` | POST |
+| `/api/auth/me/` | GET, PATCH |
+| `/api/notes/` | GET, POST |
+| `/api/notes/<id>/` | GET, PUT, PATCH, DELETE |
+| `/api/tags/`, `/api/stats/` | GET |
+
+## Examples
+
+Bodies and responses are JSON. Tokens are shortened and timestamps are samples.
+
+### Sign up (new user)
+
+    POST /api/auth/signup/
+    {"name": "Asha", "email": "asha@example.com", "phone": "9876543210"}
+
+    201 {"message": "OTP sent to 9876543210", "destination": "9876543210", "dev_otp": "036605"}
+    400 {"email": ["An account with this email already exists. Please log in."],
+         "phone": ["An account with this phone number already exists. Please log in."]}
+
+`dev_otp` is only present when `DEBUG=True`.
+
+### Log in (existing user)
+
+    POST /api/auth/login/
+    {"phone": "9876543210"}
+
+    200 {"message": "OTP sent to 9876543210", "destination": "9876543210", "dev_otp": "079719"}
+    404 {"detail": "No account found for this phone number. Please sign up."}
+
+### Verify the OTP (finishes signup or login)
+
+    POST /api/auth/verify-otp/
+    {"destination": "9876543210", "code": "036605"}
+
+    200 {"user": {"id": 1, "name": "Asha", "email": "asha@example.com", "phone": "9876543210"},
+         "access": "eyJ...", "refresh": "eyJ..."}
+    400 {"detail": "Invalid OTP. Please try again."}
+
+`resend-otp/` takes `{"destination": "9876543210"}`. `token/refresh/` and `logout/` take
+`{"refresh": "eyJ..."}`. Too many requests get a `429`.
+
+### Notes
+
+Send the access token on every request below, and on `/api/auth/me/`:
+
+    Authorization: Bearer eyJ...
+
+Create a note (at least one of `title`, `content` or `url` is required):
+
+    POST /api/notes/
+    {"title": "Django", "content": "Learn models", "tags": "python, web"}
+
+    201 {"id": 1, "title": "Django", "content": "Learn models", "tags": "python,web", "url": "",
+         "created_at": "2026-12-26T08:24:49.575739Z", "updated_at": "2026-12-26T08:24:49.575757Z"}
+
+List notes, 20 per page. Optional filters: `?search=`, `?tag=`, `?url=`, `?page=`.
+
+    GET /api/notes/?tag=python
+
+    200 {"count": 1, "next": null, "previous": null, "results": [ {"id": 1, "title": "Django", ...} ]}
+
+Tags and totals:
+
+    GET /api/tags/     200 {"tags": [{"name": "python", "count": 1}, {"name": "web", "count": 1}]}
+    GET /api/stats/    200 {"notes": 1, "tags": 2, "this_week": 1}
+
+## Before going live
+
+- Send OTPs through a real SMS provider (see `accounts/otp.py`).
+- Set `CORS_ALLOWED_ORIGINS` in `.env` to your website, and add your domain to `ALLOWED_HOSTS`.
+- Turn on HTTPS settings (`python manage.py check --deploy`).
+- Use a shared cache for rate limits if you run more than one process.
