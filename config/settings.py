@@ -14,6 +14,7 @@ from datetime import timedelta
 import os
 from pathlib import Path
 
+from corsheaders.defaults import default_headers
 from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
@@ -21,6 +22,12 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 load_dotenv(BASE_DIR / '.env')
+
+
+def env_list(name, default=''):
+    """A comma-separated environment variable as a list."""
+    return [item.strip() for item in os.getenv(name, default).split(',') if item.strip()]
+
 
 # On Windows, psycopg's compiled binaries can be blocked by Application Control.
 # When PG_BIN is set, use pure-Python psycopg with the libpq shipped with the
@@ -43,12 +50,16 @@ SECRET_KEY = os.getenv('SECRET_KEY') or ('django-insecure-dev-only-change-me' if
 if not SECRET_KEY:
     raise ImproperlyConfigured('Set SECRET_KEY in .env or in the environment.')
 
-ALLOWED_HOSTS = ['127.0.0.1', 'localhost', '10.0.2.2']
+# Domains this server answers to, comma-separated in .env. The default covers local
+# development, including the Android emulator (10.0.2.2).
+ALLOWED_HOSTS = env_list('ALLOWED_HOSTS', '127.0.0.1,localhost,10.0.2.2')
 
 # Any website may call the API in development. Otherwise only those listed in .env,
 # e.g. CORS_ALLOWED_ORIGINS=https://app.example.com,https://admin.example.com
 CORS_ALLOW_ALL_ORIGINS = DEBUG
-CORS_ALLOWED_ORIGINS = [o.strip() for o in os.getenv('CORS_ALLOWED_ORIGINS', '').split(',') if o.strip()]
+CORS_ALLOWED_ORIGINS = env_list('CORS_ALLOWED_ORIGINS')
+# The app sends this so a browser gets past ngrok's warning page.
+CORS_ALLOW_HEADERS = (*default_headers, 'ngrok-skip-browser-warning')
 
 
 # Application definition
@@ -124,6 +135,9 @@ else:
 AUTH_USER_MODEL = 'accounts.User'
 
 REST_FRAMEWORK = {
+    # Every response is {"status": ..., "data": ...}; see config/api.py.
+    'DEFAULT_RENDERER_CLASSES': ['config.api.EnvelopeRenderer'],
+    'EXCEPTION_HANDLER': 'config.api.exception_handler',
     'DEFAULT_AUTHENTICATION_CLASSES': [
         'rest_framework_simplejwt.authentication.JWTAuthentication',
     ],

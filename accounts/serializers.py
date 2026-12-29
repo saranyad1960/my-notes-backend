@@ -1,4 +1,5 @@
 from rest_framework import serializers
+from rest_framework.exceptions import NotFound
 
 from .models import User
 
@@ -71,7 +72,7 @@ class LoginSerializer(serializers.Serializer):
     def validate(self, attrs):
         user = User.objects.filter(phone=attrs['phone'], is_verified=True).first()
         if user is None:
-            raise serializers.ValidationError('No account found for this phone number.', code='not_found')
+            raise NotFound('No account found for this phone number. Please sign up.')
         attrs['user'] = user
         return attrs
 
@@ -84,9 +85,13 @@ class OtpTargetSerializer(serializers.Serializer):
     def validate(self, attrs):
         user = User.objects.get_by_identifier(attrs['destination'])
         if user is None:
-            raise serializers.ValidationError({'detail': 'Account not found.'})
+            raise NotFound('Account not found.')
         attrs['user'] = user
         return attrs
+
+
+class LogoutSerializer(serializers.Serializer):
+    refresh = serializers.CharField()
 
 
 class VerifyOtpSerializer(OtpTargetSerializer):

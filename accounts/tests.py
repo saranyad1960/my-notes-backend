@@ -47,8 +47,8 @@ class AuthTests(APITestCase):
         self.expire_cooldown()
         r = self.signup()
         self.assertEqual(r.status_code, 400)
-        self.assertEqual(r.data['email'], ['An account with this email already exists. Please log in.'])
-        self.assertEqual(r.data['phone'], ['An account with this phone number already exists. Please log in.'])
+        self.assertEqual(r.data['errors']['email'], ['An account with this email already exists. Please log in.'])
+        self.assertEqual(r.data['errors']['phone'], ['An account with this phone number already exists. Please log in.'])
         self.assertNotIn('dev_otp', r.data)
 
     def test_signup_retry_while_unverified_reuses_account(self):
@@ -75,7 +75,7 @@ class AuthTests(APITestCase):
         # old refresh was rotated out -> reuse is rejected
         self.assertEqual(self.post('token/refresh', {'refresh': tokens['refresh']}).status_code, 401)
         # logout revokes the current refresh token
-        self.assertEqual(self.post('logout', {'refresh': r.data['refresh']}).status_code, 204)
+        self.assertEqual(self.post('logout', {'refresh': r.data['refresh']}).status_code, 200)
         self.assertEqual(self.post('token/refresh', {'refresh': r.data['refresh']}).status_code, 401)
         self.assertEqual(self.post('logout', {}).status_code, 400)
 
@@ -83,7 +83,7 @@ class AuthTests(APITestCase):
         self.signup()
         r = self.post('verify-otp', {'destination': SIGNUP['phone'], 'code': '000000'})
         self.assertEqual(r.status_code, 400)
-        self.assertEqual(r.data['detail'], 'Invalid OTP. Please try again.')
+        self.assertEqual(r.data['message'], 'Invalid OTP. Please try again.')
 
     def test_verify_locks_after_max_attempts(self):
         code = self.signup().data['dev_otp']
@@ -115,7 +115,7 @@ class AuthTests(APITestCase):
         self.verified_user()
         r = self.post('login', {'phone': '5555555555'})
         self.assertEqual(r.status_code, 404)
-        self.assertEqual(r.data['detail'], 'No account found for this phone number. Please sign up.')
+        self.assertEqual(r.data['message'], 'No account found for this phone number. Please sign up.')
         self.assertEqual(self.post('login', {'phone': '123'}).status_code, 400)
 
     def test_login_unverified_account_not_found(self):
@@ -131,6 +131,16 @@ class AuthTests(APITestCase):
         r = self.post('resend-otp', {'destination': SIGNUP['phone']})
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.data['message'], 'OTP resent to 9876543210')
+
+    def test_resend_without_destination_is_a_bad_request(self):
+        r = self.post('resend-otp', {})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('destination', r.data['errors'])
+
+    def test_non_object_body_is_a_bad_request(self):
+        for path in ('logout', 'login', 'resend-otp'):
+            with self.subTest(path=path):
+                self.assertEqual(self.post(path, ['x']).status_code, 400)
 
     def test_resend_unknown_account(self):
         self.assertEqual(self.post('resend-otp', {'destination': '1111111111'}).status_code, 404)
@@ -159,7 +169,7 @@ class ProfileUpdateTests(APITestCase):
         User.objects.create_user('ravi@example.com', name='Ravi', phone='9876500000')
         r = self.patch(email='RAVI@example.com')
         self.assertEqual(r.status_code, 400)
-        self.assertEqual(r.data['email'][0], 'An account with this email already exists.')
+        self.assertEqual(r.data['errors']['email'][0], 'An account with this email already exists.')
         self.assertEqual(self.patch(name='  ').status_code, 400)
         self.assertEqual(self.patch(email='bad').status_code, 400)
 

@@ -36,11 +36,21 @@ as `dev_otp`. Never do that on a real server.
 | `/api/auth/me/` | GET, PATCH |
 | `/api/notes/` | GET, POST |
 | `/api/notes/<id>/` | GET, PUT, PATCH, DELETE |
-| `/api/tags/`, `/api/stats/` | GET |
+| `/api/tags/` | GET, POST |
+| `/api/stats/` | GET |
 
 ## Examples
 
 Bodies and responses are JSON. Tokens are shortened and timestamps are samples.
+
+Every response has the same shape, and the HTTP status code says how it went:
+
+    {"status": "success", "data": {...}}
+    {"status": "error", "data": {"message": "Text to show the user", "errors": {}}}
+    {"status": "error", "data": {"message": "Please correct the errors below.",
+                                 "errors": {"phone": ["Message about one field"]}}}
+
+The examples below show the contents of `data` only.
 
 ### Sign up (new user)
 
@@ -48,8 +58,9 @@ Bodies and responses are JSON. Tokens are shortened and timestamps are samples.
     {"name": "Asha", "email": "asha@example.com", "phone": "9876543210"}
 
     201 {"message": "OTP sent to 9876543210", "destination": "9876543210", "dev_otp": "036605"}
-    400 {"email": ["An account with this email already exists. Please log in."],
-         "phone": ["An account with this phone number already exists. Please log in."]}
+    400 {"message": "Please correct the errors below.",
+         "errors": {"email": ["An account with this email already exists. Please log in."],
+                    "phone": ["An account with this phone number already exists. Please log in."]}}
 
 `dev_otp` is only present when `DEBUG=True`.
 
@@ -59,7 +70,7 @@ Bodies and responses are JSON. Tokens are shortened and timestamps are samples.
     {"phone": "9876543210"}
 
     200 {"message": "OTP sent to 9876543210", "destination": "9876543210", "dev_otp": "079719"}
-    404 {"detail": "No account found for this phone number. Please sign up."}
+    404 {"message": "No account found for this phone number. Please sign up.", "errors": {}}
 
 ### Verify the OTP (finishes signup or login)
 
@@ -68,7 +79,7 @@ Bodies and responses are JSON. Tokens are shortened and timestamps are samples.
 
     200 {"user": {"id": 1, "name": "Asha", "email": "asha@example.com", "phone": "9876543210"},
          "access": "eyJ...", "refresh": "eyJ..."}
-    400 {"detail": "Invalid OTP. Please try again."}
+    400 {"message": "Invalid OTP. Please try again.", "errors": {}}
 
 `resend-otp/` takes `{"destination": "9876543210"}`. `token/refresh/` and `logout/` take
 `{"refresh": "eyJ..."}`. Too many requests get a `429`.
@@ -79,28 +90,40 @@ Send the access token on every request below, and on `/api/auth/me/`:
 
     Authorization: Bearer eyJ...
 
-Create a note (at least one of `title`, `content` or `url` is required):
+Create a note (at least one of `title`, `content` or `url` is required). `tags` is a list of ids of your own
+tags; create tags first. Notes are returned with the full tags:
 
     POST /api/notes/
-    {"title": "Django", "content": "Learn models", "tags": "python, web"}
+    {"title": "Django", "content": "Learn models", "tags": [1, 2]}
 
-    201 {"id": 1, "title": "Django", "content": "Learn models", "tags": "python,web", "url": "",
+    201 {"id": 1, "title": "Django", "content": "Learn models",
+         "tags": [{"id": 1, "name": "python", "created_at": "2026-12-26T08:20:00Z"},
+                  {"id": 2, "name": "web", "created_at": "2026-12-26T08:20:00Z"}], "url": "",
          "created_at": "2026-12-26T08:24:49.575739Z", "updated_at": "2026-12-26T08:24:49.575757Z"}
 
 List notes, 20 per page. Optional filters: `?search=`, `?tag=`, `?url=`, `?page=`.
+`tag` takes tag ids from `/api/tags/`; separate several with commas to match any of them.
 
-    GET /api/notes/?tag=python
+    GET /api/notes/?tag=1,2
 
     200 {"count": 1, "next": null, "previous": null, "results": [ {"id": 1, "title": "Django", ...} ]}
 
+Create a tag (the name is stored in lowercase, without a leading `#`):
+
+    POST /api/tags/
+    {"name": "Python"}
+
+    201 {"id": 1, "name": "python", "count": 0}
+
 Tags and totals:
 
-    GET /api/tags/     200 {"tags": [{"name": "python", "count": 1}, {"name": "web", "count": 1}]}
+    GET /api/tags/     200 {"count": 2, "next": null, "previous": null,
+                              "results": [{"id": 1, "name": "python", "count": 1}, {"id": 2, "name": "web", "count": 1}]}
     GET /api/stats/    200 {"notes": 1, "tags": 2, "this_week": 1}
 
 ## Before going live
 
 - Send OTPs through a real SMS provider (see `accounts/otp.py`).
-- Set `CORS_ALLOWED_ORIGINS` in `.env` to your website, and add your domain to `ALLOWED_HOSTS`.
+- Set `CORS_ALLOWED_ORIGINS` in `.env` to your website, and `ALLOWED_HOSTS` to your domain.
 - Turn on HTTPS settings (`python manage.py check --deploy`).
 - Use a shared cache for rate limits if you run more than one process.

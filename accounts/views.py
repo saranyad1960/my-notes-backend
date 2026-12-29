@@ -1,5 +1,4 @@
 from rest_framework import status
-from rest_framework.exceptions import NotFound
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
@@ -11,6 +10,7 @@ from rest_framework_simplejwt.views import TokenRefreshView
 from . import otp
 from .serializers import (
     LoginSerializer,
+    LogoutSerializer,
     OtpTargetSerializer,
     ProfileSerializer,
     SignupSerializer,
@@ -52,10 +52,7 @@ class LoginView(PublicView):
 
     def post(self, request):
         serializer = LoginSerializer(data=request.data)
-        if not serializer.is_valid():
-            if 'non_field_errors' in serializer.errors:
-                return Response({'detail': 'No account found for this phone number. Please sign up.'}, status=status.HTTP_404_NOT_FOUND)
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        serializer.is_valid(raise_exception=True)
         return _otp_response(serializer.validated_data['user'], serializer.validated_data['phone'], 'sent')
 
 
@@ -89,7 +86,7 @@ class RefreshView(TokenRefreshView):
 class LogoutView(APIView):
     """Blacklist the given refresh token so it can never be used again.
 
-    Idempotent: an already-invalid/expired token still yields 204, since the
+    Idempotent: an already-invalid/expired token still succeeds, since the
     client's goal (be logged out) is met either way.
     """
 
@@ -97,14 +94,13 @@ class LogoutView(APIView):
     authentication_classes = []
 
     def post(self, request):
-        token = request.data.get('refresh')
-        if not token:
-            return Response({'refresh': ['This field is required.']}, status=status.HTTP_400_BAD_REQUEST)
+        serializer = LogoutSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
         try:
-            RefreshToken(token).blacklist()
+            RefreshToken(serializer.validated_data['refresh']).blacklist()
         except TokenError:
             pass
-        return Response(status=status.HTTP_204_NO_CONTENT)
+        return Response()
 
 
 class ResendOtpView(PublicView):
@@ -112,8 +108,7 @@ class ResendOtpView(PublicView):
 
     def post(self, request):
         serializer = OtpTargetSerializer(data=request.data)
-        if not serializer.is_valid():
-            raise NotFound('Account not found.')
+        serializer.is_valid(raise_exception=True)
         return _otp_response(serializer.validated_data['user'], serializer.validated_data['destination'], 'resent')
 
 
