@@ -22,3 +22,6 @@ urlpatterns = [
     path('api/auth/', include('accounts.urls')),
     path('api/', include('notes.urls')),
 ]
+
+handler404 = 'config.api.not_found'
+handler500 = 'config.api.server_error'
