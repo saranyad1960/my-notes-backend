@@ -52,9 +52,11 @@ class TagSerializer(TagSummarySerializer):
 
 
 class NoteFilterSerializer(serializers.Serializer):
-    """Validates the list's query params that need a specific format."""
+    """Validates the note list's filters; the list echoes them back, unset ones as null or []."""
 
-    tag = TagIdsField(required=False)
+    search = serializers.CharField(allow_blank=True, default=None)
+    tag = TagIdsField(default=list)
+    url = serializers.CharField(allow_blank=True, default=None)
 
 
 class NoteTagsField(serializers.ListField):

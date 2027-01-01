@@ -1,5 +1,13 @@
 from django.contrib.auth.models import AbstractUser, BaseUserManager
+from django.core.validators import RegexValidator
 from django.db import models
+
+# International (E.164) format: "+", country code, number; 15 digits at most.
+# The apps check the number per country, so only the format is enforced here.
+PHONE_MAX_LENGTH = 16
+validate_phone_number = RegexValidator(
+    r'^\+[1-9][0-9]{1,14}\Z', 'Enter the phone number with its country code, such as +919876543210.',
+)
 
 
 class UserManager(BaseUserManager):
@@ -40,7 +48,9 @@ class User(AbstractUser):
     last_name = None
     name = models.CharField(max_length=150)
     email = models.EmailField(unique=True)
-    phone = models.CharField(max_length=10, unique=True, null=True)
+    phone = models.CharField(
+        max_length=PHONE_MAX_LENGTH, unique=True, null=True, validators=[validate_phone_number],
+    )
     is_verified = models.BooleanField(default=False)
 
     USERNAME_FIELD = 'email'

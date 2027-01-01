@@ -1,7 +1,13 @@
 from rest_framework import serializers
 from rest_framework.exceptions import NotFound
 
-from .models import User
+from .models import User, validate_phone_number
+
+
+class PhoneField(serializers.CharField):
+    def __init__(self, **kwargs):
+        # The format check also limits the length, so there is no separate max_length.
+        super().__init__(validators=[validate_phone_number], **kwargs)
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -29,7 +35,7 @@ class ProfileSerializer(UserSerializer):
 class SignupSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=150)
     email = serializers.EmailField()
-    phone = serializers.RegexField(r'^\d{10}$', error_messages={'invalid': 'Enter a valid 10-digit phone number.'})
+    phone = PhoneField()
 
     def validate_email(self, value):
         value = value.lower()
@@ -67,7 +73,7 @@ class SignupSerializer(serializers.Serializer):
 
 
 class LoginSerializer(serializers.Serializer):
-    phone = serializers.RegexField(r'^\d{10}$', error_messages={'invalid': 'Enter a valid 10-digit phone number.'})
+    phone = PhoneField()
 
     def validate(self, attrs):
         user = User.objects.filter(phone=attrs['phone'], is_verified=True).first()

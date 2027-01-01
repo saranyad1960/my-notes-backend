@@ -59,7 +59,7 @@ class NoteTests(APITestCase):
     def test_listed_notes_show_their_tags_without_a_query_per_note(self):
         for i in range(5):
             self.note(title=f'n{i}', tags='python,web')
-        with self.assertNumQueries(3):  # count, notes, their tags
+        with self.assertNumQueries(5):  # count, notes, their tags, note totals, tag total
             notes = self.client.get('/api/notes/').data['results']
         self.assertEqual([t['name'] for t in notes[0]['tags']], ['python', 'web'])
 
@@ -165,7 +165,8 @@ class NoteTests(APITestCase):
             (r.data['id'], r.data['name'], r.data['count']), (self.tag_id('python'), 'python', 0),
         )
         self.assertEqual(self.client.get('/api/tags/').data['results'], [r.data])
-        self.assertEqual(self.client.get('/api/stats/').data['tags'], 1)
+        self.assertEqual(self.client.get('/api/notes/').data['stats']['tags'],
+                         [{'id': r.data['id'], 'name': 'python', 'count': 0}])
 
     def test_duplicate_tag_is_rejected_per_user(self):
         self.note(owner=self.ravi, title='x', tags='python')
@@ -181,6 +182,22 @@ class NoteTests(APITestCase):
                 self.assertEqual(r.status_code, 400)
                 self.assertIn('name', r.data['errors'])
         self.assertFalse(Tag.objects.exists())
+
+    def test_search_tags_by_name(self):
+        for name in ('cold lead', 'hot lead', 'python'):
+            self.create_tag(name)
+        self.note(owner=self.ravi, title='x', tags='secret lead')
+
+        def names(query):
+            return [t['name'] for t in self.client.get(f'/api/tags/?search={query}').data['results']]
+
+        self.assertEqual(names('LEAD'), ['cold lead', 'hot lead'])
+        self.assertEqual(names('pyt'), ['python'])
+        self.assertEqual(names('%23python'), ['python'])  # a leading "#" is ignored
+        self.assertEqual(names('lead cold'), ['cold lead'])  # every word must match
+        self.assertEqual(names('zzz'), [])
+        self.assertEqual(names(''), ['cold lead', 'hot lead', 'python'])
+        self.assertEqual(self.client.get('/api/tags/?search=%00').status_code, 400)
 
     def test_create_tag_needs_login(self):
         self.client.force_authenticate(None)
@@ -238,6 +255,46 @@ class NoteTests(APITestCase):
         Note.objects.filter(pk=old.pk).update(created_at=timezone.now() - timedelta(days=8))
         self.note(title='new', tags='#Python')
         self.note(owner=self.ravi, title='x', tags='secret')
-        self.assertEqual(self.client.get('/api/stats/').data, {'notes': 2, 'tags': 2, 'this_week': 1})
-        self.client.force_authenticate(None)
-        self.assertEqual(self.client.get('/api/stats/').status_code, 401)
+        r = self.client.get('/api/notes/')
+        self.assertEqual(r.data['stats'], {'notes': 2, 'this_week': 1, 'tags': [
+            {'id': self.tag_id('python'), 'name': 'python', 'count': 2},
+            {'id': self.tag_id('web'), 'name': 'web', 'count': 1},
+        ]})
+
+    def test_stats_are_totals_whatever_the_filter(self):
+        self.note(title='a', tags='python')
+        self.note(title='b')
+        r = self.client.get('/api/notes/?search=a')
+        self.assertEqual(r.data['count'], 1)  # matches of this search
+        self.assertEqual(r.data['stats'], {'notes': 2, 'this_week': 2, 'tags': [
+            {'id': self.tag_id('python'), 'name': 'python', 'count': 1},
+        ]})
+
+    def test_note_list_keys_are_in_a_fixed_order(self):
+        data = self.client.get('/api/notes/').data
+        self.assertEqual(list(data), ['filters', 'stats', 'count', 'previous', 'next', 'results'])
+
+    def test_note_list_echoes_the_applied_filters(self):
+        r = self.client.get('/api/notes/?search=a&tag=3,7&url=https://example.com/a&ordering=-created_at')
+        self.assertEqual(r.data['filters'], {
+            'search': 'a', 'tag': [3, 7], 'url': 'https://example.com/a', 'ordering': '-created_at',
+        })
+        # Blank values and unknown sort fields filter nothing, so they are not echoed.
+        r = self.client.get('/api/notes/?search=&tag=&url=&ordering=title')
+        self.assertEqual(r.data['filters'], {'search': None, 'tag': [], 'url': None, 'ordering': None})
+
+    def test_null_characters_in_filters_are_rejected(self):
+        for name in ('search', 'url'):
+            with self.subTest(name=name):
+                r = self.client.get(f'/api/notes/?{name}=%00')
+                self.assertEqual(r.status_code, 400)
+                self.assertIn(name, r.data['errors'])
+
+    def test_tag_list_has_filters_before_the_page(self):
+        data = self.client.get('/api/tags/?search=py').data
+        self.assertEqual(list(data), ['filters', 'count', 'previous', 'next', 'results'])
+        self.assertEqual(data['filters'], {'search': 'py'})
+        self.assertEqual(self.client.get('/api/tags/').data['filters'], {'search': None})
+
+    def test_separate_stats_url_is_gone(self):
+        self.assertEqual(self.client.get('/api/stats/').status_code, 404)

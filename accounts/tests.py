@@ -1,7 +1,9 @@
 from contextlib import redirect_stdout
 from datetime import timedelta
+from importlib import import_module
 from io import StringIO
 
+from django.apps import apps
 from django.core.cache import cache
 from django.test import override_settings
 from django.utils import timezone
@@ -9,7 +11,7 @@ from rest_framework.test import APITestCase
 
 from .models import Otp, User
 
-SIGNUP = {'name': 'Asha', 'email': 'asha@example.com', 'phone': '9876543210'}
+SIGNUP = {'name': 'Asha', 'email': 'asha@example.com', 'phone': '+919876543210'}
 
 
 @override_settings(DEBUG=True)  # the test runner forces DEBUG=False; dev_otp needs it on
@@ -34,13 +36,37 @@ class AuthTests(APITestCase):
     def test_signup_sends_otp_and_stays_unverified(self):
         r = self.signup()
         self.assertEqual(r.status_code, 201)
-        self.assertEqual(r.data['message'], 'OTP sent to 9876543210')
+        self.assertEqual(r.data['message'], 'OTP sent to +919876543210')
         self.assertNotIn('token', r.data)
         self.assertFalse(User.objects.get(email=SIGNUP['email']).is_verified)
 
     def test_signup_validation(self):
         self.assertEqual(self.signup(phone='123').status_code, 400)
         self.assertEqual(self.signup(email='bad').status_code, 400)
+
+    def test_signup_and_login_accept_any_country_number(self):
+        # Short, typical and the longest international (E.164) numbers.
+        for i, phone in enumerate(('+29012345', '+6581234567', '+447911123456', '+123456789012345')):
+            with self.subTest(phone=phone):
+                cache.clear()
+                r = self.signup(email=f'u{i}@example.com', phone=phone)
+                self.assertEqual(r.status_code, 201)
+                self.post('verify-otp', {'destination': phone, 'code': r.data['dev_otp']})
+                self.expire_cooldown()
+                self.assertEqual(self.post('login', {'phone': phone}).status_code, 200)
+
+    def test_phone_needs_the_international_format(self):
+        bad = ('9876543210', '+', '+0123456', '+91 98765 43210', '+91abc', '+1234567890123456', '+91\u0669\u0668')
+        for path, data in (('signup', SIGNUP), ('login', {})):
+            for phone in bad:
+                with self.subTest(path=path, phone=phone):
+                    cache.clear()
+                    r = self.post(path, {**data, 'phone': phone})
+                    self.assertEqual(r.status_code, 400)
+                    self.assertEqual(
+                        r.data['errors']['phone'],
+                        ['Enter the phone number with its country code, such as +919876543210.'],
+                    )
 
     def test_signup_duplicate_after_verification(self):
         self.verified_user()
@@ -105,7 +131,7 @@ class AuthTests(APITestCase):
         self.expire_cooldown()
         r = self.post('login', {'phone': SIGNUP['phone']})
         self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.data['message'], 'OTP sent to 9876543210')
+        self.assertEqual(r.data['message'], 'OTP sent to +919876543210')
         self.assertNotIn('access', r.data)
         v = self.post('verify-otp', {'destination': SIGNUP['phone'], 'code': r.data['dev_otp']})
         self.assertEqual(v.status_code, 200)
@@ -113,7 +139,7 @@ class AuthTests(APITestCase):
 
     def test_login_unknown_or_invalid_phone(self):
         self.verified_user()
-        r = self.post('login', {'phone': '5555555555'})
+        r = self.post('login', {'phone': '+915555555555'})
         self.assertEqual(r.status_code, 404)
         self.assertEqual(r.data['message'], 'No account found for this phone number. Please sign up.')
         self.assertEqual(self.post('login', {'phone': '123'}).status_code, 400)
@@ -130,7 +156,7 @@ class AuthTests(APITestCase):
         self.expire_cooldown()
         r = self.post('resend-otp', {'destination': SIGNUP['phone']})
         self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.data['message'], 'OTP resent to 9876543210')
+        self.assertEqual(r.data['message'], 'OTP resent to +919876543210')
 
     def test_resend_without_destination_is_a_bad_request(self):
         r = self.post('resend-otp', {})
@@ -143,30 +169,30 @@ class AuthTests(APITestCase):
                 self.assertEqual(self.post(path, ['x']).status_code, 400)
 
     def test_resend_unknown_account(self):
-        self.assertEqual(self.post('resend-otp', {'destination': '1111111111'}).status_code, 404)
+        self.assertEqual(self.post('resend-otp', {'destination': '+911111111111'}).status_code, 404)
 
 
 class ProfileUpdateTests(APITestCase):
     def setUp(self):
-        self.user = User.objects.create_user('asha@example.com', name='Asha', phone='9876543210')
+        self.user = User.objects.create_user('asha@example.com', name='Asha', phone='+919876543210')
         self.client.force_authenticate(self.user)
 
     def patch(self, **data):
         return self.client.patch('/api/auth/me/', data, format='json')
 
     def test_updates_name_and_email_but_never_phone(self):
-        r = self.patch(name='  Asha K ', email='New@Example.com', phone='1111111111')
+        r = self.patch(name='  Asha K ', email='New@Example.com', phone='+911111111111')
         self.assertEqual(r.status_code, 200)
         self.assertEqual((r.data['name'], r.data['email'], r.data['phone']),
-                         ('Asha K', 'new@example.com', '9876543210'))
+                         ('Asha K', 'new@example.com', '+919876543210'))
         self.user.refresh_from_db()
-        self.assertEqual(self.user.phone, '9876543210')
+        self.assertEqual(self.user.phone, '+919876543210')
 
     def test_keeping_own_email_is_allowed(self):
         self.assertEqual(self.patch(email='ASHA@example.com').status_code, 200)
 
     def test_rejects_taken_email_blank_name_and_bad_email(self):
-        User.objects.create_user('ravi@example.com', name='Ravi', phone='9876500000')
+        User.objects.create_user('ravi@example.com', name='Ravi', phone='+919876500000')
         r = self.patch(email='RAVI@example.com')
         self.assertEqual(r.status_code, 400)
         self.assertEqual(r.data['errors']['email'][0], 'An account with this email already exists.')
@@ -178,6 +204,17 @@ class ProfileUpdateTests(APITestCase):
         self.assertEqual(self.patch(name='x').status_code, 401)
 
 
+class PhoneMigrationTests(APITestCase):
+    def test_saved_ten_digit_numbers_get_the_indian_country_code(self):
+        for email, phone in (('a@x.com', '9876543210'), ('b@x.com', '+6581234567'), ('c@x.com', None)):
+            User.objects.create_user(email, name='A', phone=phone)
+        import_module('accounts.migrations.0003_international_phone').add_country_code(apps, None)
+        self.assertEqual(
+            list(User.objects.order_by('email').values_list('phone', flat=True)),
+            ['+919876543210', '+6581234567', None],
+        )
+
+
 class OtpLogTests(APITestCase):
     def signup_output(self):
         cache.clear()
@@ -187,7 +224,7 @@ class OtpLogTests(APITestCase):
 
     @override_settings(DEBUG=True)
     def test_code_is_printed_in_development(self):
-        self.assertIn('[OTP] 9876543210:', self.signup_output())
+        self.assertIn('[OTP] +919876543210:', self.signup_output())
 
     @override_settings(DEBUG=False)
     def test_nothing_is_printed_in_production(self):
