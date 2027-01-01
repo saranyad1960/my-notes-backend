@@ -8,6 +8,5 @@ router.register('notes', views.NoteViewSet, basename='note')
 
 urlpatterns = [
     path('tags/', views.TagListView.as_view()),
-    path('stats/', views.StatsView.as_view()),
     *router.urls,
 ]

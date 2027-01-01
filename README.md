@@ -37,7 +37,6 @@ as `dev_otp`. Never do that on a real server.
 | `/api/notes/` | GET, POST |
 | `/api/notes/<id>/` | GET, PUT, PATCH, DELETE |
 | `/api/tags/` | GET, POST |
-| `/api/stats/` | GET |
 
 ## Examples
 
@@ -55,9 +54,9 @@ The examples below show the contents of `data` only.
 ### Sign up (new user)
 
     POST /api/auth/signup/
-    {"name": "Asha", "email": "asha@example.com", "phone": "9876543210"}
+    {"name": "Asha", "email": "asha@example.com", "phone": "+919876543210"}
 
-    201 {"message": "OTP sent to 9876543210", "destination": "9876543210", "dev_otp": "036605"}
+    201 {"message": "OTP sent to +919876543210", "destination": "+919876543210", "dev_otp": "036605"}
     400 {"message": "Please correct the errors below.",
          "errors": {"email": ["An account with this email already exists. Please log in."],
                     "phone": ["An account with this phone number already exists. Please log in."]}}
@@ -67,21 +66,21 @@ The examples below show the contents of `data` only.
 ### Log in (existing user)
 
     POST /api/auth/login/
-    {"phone": "9876543210"}
+    {"phone": "+919876543210"}
 
-    200 {"message": "OTP sent to 9876543210", "destination": "9876543210", "dev_otp": "079719"}
+    200 {"message": "OTP sent to +919876543210", "destination": "+919876543210", "dev_otp": "079719"}
     404 {"message": "No account found for this phone number. Please sign up.", "errors": {}}
 
 ### Verify the OTP (finishes signup or login)
 
     POST /api/auth/verify-otp/
-    {"destination": "9876543210", "code": "036605"}
+    {"destination": "+919876543210", "code": "036605"}
 
-    200 {"user": {"id": 1, "name": "Asha", "email": "asha@example.com", "phone": "9876543210"},
+    200 {"user": {"id": 1, "name": "Asha", "email": "asha@example.com", "phone": "+919876543210"},
          "access": "eyJ...", "refresh": "eyJ..."}
     400 {"message": "Invalid OTP. Please try again.", "errors": {}}
 
-`resend-otp/` takes `{"destination": "9876543210"}`. `token/refresh/` and `logout/` take
+`resend-otp/` takes `{"destination": "+919876543210"}`. `token/refresh/` and `logout/` take
 `{"refresh": "eyJ..."}`. Too many requests get a `429`.
 
 ### Notes
@@ -106,7 +105,13 @@ List notes, 20 per page. Optional filters: `?search=`, `?tag=`, `?url=`, `?page=
 
     GET /api/notes/?tag=1,2
 
-    200 {"count": 1, "next": null, "previous": null, "results": [ {"id": 1, "title": "Django", ...} ]}
+    200 {"filters": {"search": null, "tag": [1, 2], "url": null, "ordering": null},
+         "stats": {"notes": 3, "this_week": 2, "tags": [{"id": 1, "name": "python", "count": 1}]},
+         "count": 1, "previous": null, "next": null, "results": [ {"id": 1, "title": "Django", ...} ]}
+
+`filters` shows what was applied (`null` or `[]` when not set). `count` is how many notes match them.
+`stats` is always about all your notes: `notes` (total), `this_week` (added in the last 7 days) and
+`tags` (each of your tags with the number of notes using it).
 
 Create a tag (the name is stored in lowercase, without a leading `#`):
 
@@ -115,11 +120,10 @@ Create a tag (the name is stored in lowercase, without a leading `#`):
 
     201 {"id": 1, "name": "python", "count": 0}
 
-Tags and totals:
+Tags. `/api/tags/?search=lead` lists only tags whose name contains that text:
 
-    GET /api/tags/     200 {"count": 2, "next": null, "previous": null,
+    GET /api/tags/     200 {"filters": {"search": null}, "count": 2, "previous": null, "next": null,
                               "results": [{"id": 1, "name": "python", "count": 1}, {"id": 2, "name": "web", "count": 1}]}
-    GET /api/stats/    200 {"notes": 1, "tags": 2, "this_week": 1}
 
 ## Before going live
 
